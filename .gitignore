@@ -15,9 +15,16 @@ xcuserdata/
 
 # Local-only configuration and secrets
 Config/Secrets.xcconfig
+.env
 *.env
 .env.*
 !.env.example
+!web/.env.example
+
+# Web portal dependencies and build outputs
+web/node_modules/
+web/dist/
+web/coverage/
 
 # Local tooling state
 .v2c/

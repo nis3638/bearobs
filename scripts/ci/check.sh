@@ -60,6 +60,9 @@ if grep -RqIE \
     --exclude='Secrets.example.xcconfig' \
     --exclude-dir='.build' \
     --exclude-dir='.git' \
+    --exclude-dir='node_modules' \
+    --exclude-dir='dist' \
+    --exclude-dir='coverage' \
     --exclude='check.sh' \
     "$secret_pattern" \
     "$ROOT_DIR"; then

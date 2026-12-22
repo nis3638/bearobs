@@ -1,4 +1,4 @@
-.PHONY: build test build-ios test-ios dist-macos dist-ios coverage check ci verify-jianguoyun-offline verify-jianguoyun-manual spike-grdb spike-markdown spike-atomic-write domain-model clean
+.PHONY: build test build-ios test-ios dist-macos dist-ios coverage check ci verify-jianguoyun-offline verify-jianguoyun-manual spike-grdb spike-markdown spike-atomic-write domain-model clean web-check web-test web-build
 
 build:
 	./scripts/ci/build.sh
@@ -49,3 +49,12 @@ domain-model:
 
 clean:
 	rm -rf .build
+
+web-check:
+	npm --prefix web run typecheck
+
+web-test:
+	npm --prefix web run test:coverage
+
+web-build:
+	npm --prefix web run build

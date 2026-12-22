@@ -1,0 +1,23 @@
+services:
+  bearobs-web:
+    build: .
+    container_name: bearobs-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      VAULT_ROOT: /vault
+      BIND_HOST: 0.0.0.0
+      PORT: "18090"
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${PORT:-18090}:18090"
+    volumes:
+      - "${HOST_VAULT_DIR:-/srv/kb-vaults/main}:/vault:ro"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18090/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
