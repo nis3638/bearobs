@@ -23,6 +23,8 @@ struct AppEnvironment {
     let searchModel: SearchFeatureModel
     let recentModel: SearchFeatureModel
     let favoritesModel: FavoritesFeatureModel
+    let cardFeedSource: CardFeedDataSource
+    let reviewModel: ReviewSessionModel
     let readerSource: ReaderDataSource
     let editorSource: EditorDataSource?
     let vaultID: UUID?
@@ -146,6 +148,48 @@ struct AppEnvironment {
         let tagsModel = TagsFeatureModel(source: tagSource)
         let searchModel = SearchFeatureModel(source: searchSource)
         let recentModel = SearchFeatureModel(source: searchSource)
+        let cardFeedSource = CardFeedDataSource(
+            loadNotes: {
+                try await indexReadiness.ensureReady()
+                return try await repository.libraryNotes()
+            },
+            loadTags: {
+                try await indexReadiness.ensureReady()
+                return try await repository.libraryTagsByNotePath()
+            },
+            search: { query in
+                try await indexReadiness.ensureReady()
+                return try await repository.search(query)
+            },
+            refresh: {
+                try await indexReadiness.refresh()
+            },
+            requiresInitialIndex: {
+                await indexReadiness.requiresInitialIndex()
+            },
+            availability: {
+                try await repository.availabilityState()
+            }
+        )
+        let reviewStateStore = try ReviewStateStore(metadataDirectory: metadata)
+        let reviewModel = ReviewSessionModel(
+            vaultID: selection.id,
+            source: ReviewDataSource(
+                loadRule: { try await reviewStateStore.load().rule },
+                loadBatch: { try await reviewStateStore.load().batch },
+                save: { rule, batch in
+                    try await reviewStateStore.save(rule: rule, batch: batch)
+                },
+                loadNotes: {
+                    try await indexReadiness.ensureReady()
+                    return try await repository.libraryNotes()
+                },
+                loadTags: {
+                    try await indexReadiness.ensureReady()
+                    return try await repository.libraryTagsByNotePath()
+                }
+            )
+        )
         // Recorded platform seam (REQ-004 §7, ADR-010): the iOS app is
         // read-only and never receives an editing source, so its reader is
         // constructed with `editorSource == nil` and the editing UI stays
@@ -171,6 +215,8 @@ struct AppEnvironment {
             searchModel: searchModel,
             recentModel: recentModel,
             favoritesModel: favoritesModel,
+            cardFeedSource: cardFeedSource,
+            reviewModel: reviewModel,
             readerSource: .localVault(
                 vault,
                 wikiLinks: .index(repository),
@@ -209,6 +255,23 @@ struct AppEnvironment {
                 loadNotes: { throw AppEnvironmentError.unavailable },
                 loadFavoritePaths: { throw AppEnvironmentError.unavailable },
                 setFavorite: { _, _ in throw AppEnvironmentError.unavailable }
+            )
+        ),
+        cardFeedSource: CardFeedDataSource(
+            loadNotes: { throw AppEnvironmentError.unavailable },
+            loadTags: { throw AppEnvironmentError.unavailable },
+            search: { _ in throw AppEnvironmentError.unavailable },
+            refresh: { throw AppEnvironmentError.unavailable },
+            availability: { throw AppEnvironmentError.unavailable }
+        ),
+        reviewModel: ReviewSessionModel(
+            vaultID: UUID(),
+            source: ReviewDataSource(
+                loadRule: { throw AppEnvironmentError.unavailable },
+                loadBatch: { throw AppEnvironmentError.unavailable },
+                save: { _, _ in throw AppEnvironmentError.unavailable },
+                loadNotes: { throw AppEnvironmentError.unavailable },
+                loadTags: { throw AppEnvironmentError.unavailable }
             )
         ),
         readerSource: .unavailable,

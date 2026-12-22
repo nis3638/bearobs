@@ -3,7 +3,7 @@
 > 文档状态：执行中（计划基线已确认）
 > 版本：1.6
 > 基线日期：2026-07-28
-> 最近状态更新：2026-10-03
+> 最近状态更新：2026-12-22
 > 上游文档：[产品需求](01-product-requirements.md) · [技术路线](02-technical-roadmap.md) · [开发设计](03-development-design.md)
 
 ## 1. 计划目标
@@ -67,7 +67,7 @@ M0-M4 的依赖顺序，也不得向 M0-M4 回写 iOS 专属范围。阶段内�
 | 下一计划项 | M-IOS-5 完成后恢复 M2 WebDAV 拉取主线；REQ-002 人工 VoiceOver 走查继续待执行 |
 | 退出阻塞 | 无；坚果云真实认证和分页协议不阻塞本地只读或本地编辑。REQ-002 人工 VoiceOver 走查继续约束 REQ-002 状态变更，不阻塞 M-iOS |
 | 里程碑验收 | M0、M1 已完成；M2 依产品顺序延期 |
-| 插队需求 | [REQ-005 iOS 卡片流与每日回顾](requirements/REQ-005-ios-card-review.md)：复用 M-iOS 的只读边界，只改 iPhone 紧凑宽度；不改变 M0-M4 顺序，不新增写路径。任务拆分见 [REQ-005-ios-card-review-tasks.md](requirements/REQ-005-ios-card-review-tasks.md)。2026-11-01 确认需求，尚未开工 |
+| 插队需求 | [REQ-005 iOS 卡片流与每日回顾](requirements/REQ-005-ios-card-review.md)：**已完成（2026-12-22，T1–T6 闭合）**。复用 M-iOS 只读边界，仅改 iPhone 紧凑宽度（笔记卡片流 / 每日回顾 / 标签三入口），iPad 常规宽度与 Mac 基线零回归，无新增写路径。任务拆分见 [REQ-005-ios-card-review-tasks.md](requirements/REQ-005-ios-card-review-tasks.md)。实跑证据（2026-12-22）：SwiftPM 专项 90 项全绿、全量 477 项全绿、`make domain-model` 与 `make check` 通过、`make build`（macOS/iOS Debug & Release 四套）零警告通过、`make test-ios`（iOS 26.5）中 iPhone 单元测试 482 项与 UI 测试 12 项全绿、iPad 常规宽度门禁通过；覆盖率核心 line 90.10% / subrange 80.43%，变更 iOS line 90.43% / subrange 83.61%（均 ≥ 80%）；已核对 iPad 常规宽度无回顾入口、iOS target 无编辑面源码、Mac target 无 iOS 专属视图、Vault 字节零改动 |
 
 状态含义：
 

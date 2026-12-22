@@ -47,6 +47,47 @@ extension SQLiteIndexRepository {
         return tags
     }
 
+    /// Returns every tagged note's labels in one read-only transaction.
+    ///
+    /// `note_tags` is a `WITHOUT ROWID` table, so the query relies only on its
+    /// declared `(note_path, tag_name)` primary key columns.
+    public func libraryTagsByNotePath() async throws -> [VaultPath: [IndexedTagSummary]] {
+        try Task.checkCancellation()
+        let tagsByNotePath = try await databasePool.read { database in
+            let rows = try Row.fetchAll(
+                database,
+                sql: """
+                    SELECT
+                        note_tags.note_path,
+                        tags.normalized_name,
+                        tags.display_name,
+                        COUNT(*) OVER (PARTITION BY tags.normalized_name) AS note_count
+                    FROM note_tags
+                    JOIN tags ON tags.normalized_name = note_tags.tag_name
+                    ORDER BY
+                        note_tags.note_path COLLATE BINARY,
+                        tags.display_name COLLATE BINARY,
+                        tags.normalized_name COLLATE BINARY
+                    """
+            )
+            var result: [VaultPath: [IndexedTagSummary]] = [:]
+            result.reserveCapacity(rows.count)
+            for row in rows {
+                let path = try VaultPath(decodedRelativePath: row["note_path"])
+                result[path, default: []].append(
+                    IndexedTagSummary(
+                        normalizedName: row["normalized_name"],
+                        displayName: row["display_name"],
+                        noteCount: row["note_count"]
+                    )
+                )
+            }
+            return result
+        }
+        try Task.checkCancellation()
+        return tagsByNotePath
+    }
+
     public func libraryNotes(taggedWith tag: IndexedTagSummary) async throws
         -> [IndexedNoteSummary]
     {

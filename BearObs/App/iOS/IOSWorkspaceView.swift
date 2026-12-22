@@ -6,11 +6,11 @@ import SwiftUI
     import BearObsLibrary
 #endif
 
-/// iOS workspace shell (REQ-004 §4.2/§4.3): compact width presents the fixed
-/// five-entry tab navigation, regular width reuses the shared three-column
-/// workspace so iPad keeps REQ-001's column responsibilities. The reader is
-/// always constructed with `editorSource == nil`; there is no write path in
-/// this target.
+/// iOS workspace shell (REQ-004 §4.2/§4.3, REQ-005 FR-001): compact width
+/// presents the fixed three-entry tab navigation (notes card feed, review,
+/// tags), regular width reuses the shared three-column workspace so iPad keeps
+/// REQ-001's column responsibilities. The reader is always constructed with
+/// `editorSource == nil`; there is no write path in this target.
 struct IOSWorkspaceView: View {
     @Bindable var workspace: AppWorkspaceModel
     @State private var isImporterPresented = false
@@ -109,7 +109,7 @@ private struct IOSVaultWorkspaceView: View {
     }
 }
 
-private struct OpenVaultToolbar: ToolbarContent {
+struct OpenVaultToolbar: ToolbarContent {
     let openVault: () -> Void
 
     var body: some ToolbarContent {
@@ -128,57 +128,29 @@ private struct IOSCompactWorkspaceView: View {
 
     var body: some View {
         TabView {
-            CompactTab(
-                section: .notes,
-                source: environment.readerSource,
-                favorites: environment.favoritesModel,
-                openVault: openVault
-            ) { selection in
-                WorkspaceLibraryColumn(
-                    model: environment.libraryModel,
-                    selection: selection
+            NavigationStack {
+                CardFeedView(
+                    source: environment.cardFeedSource,
+                    readerSource: environment.readerSource,
+                    favorites: environment.favoritesModel,
+                    openVault: openVault
                 )
             }
-            CompactTab(
-                section: .recent,
-                source: environment.readerSource,
+            .tabItem {
+                Label("笔记", systemImage: "note.text")
+                    .accessibilityIdentifier("ios-tab-notes")
+            }
+            ReviewRootView(
+                model: environment.reviewModel,
+                readerSource: environment.readerSource,
                 favorites: environment.favoritesModel,
                 openVault: openVault
-            ) { selection in
-                WorkspaceRecentColumn(
-                    model: environment.recentModel,
-                    availabilityModel: environment.libraryModel,
-                    selection: selection
-                )
-            }
-            CompactTab(
-                section: .favorites,
-                source: environment.readerSource,
-                favorites: environment.favoritesModel,
-                openVault: openVault
-            ) { selection in
-                WorkspaceFavoritesColumn(
-                    model: environment.favoritesModel,
-                    availabilityModel: environment.libraryModel,
-                    selection: selection
-                )
-            }
-            CompactTab(
-                section: .search,
-                source: environment.readerSource,
-                favorites: environment.favoritesModel,
-                openVault: openVault
-            ) { selection in
-                WorkspaceSearchColumn(
-                    model: environment.searchModel,
-                    availabilityModel: environment.libraryModel,
-                    selection: selection
-                )
-            }
+            )
             CompactTagTab(
                 tagsModel: environment.tagsModel,
                 availabilityModel: environment.libraryModel,
-                source: environment.readerSource,
+                cardFeedSource: environment.cardFeedSource,
+                readerSource: environment.readerSource,
                 favorites: environment.favoritesModel,
                 openVault: openVault
             )
@@ -187,50 +159,16 @@ private struct IOSCompactWorkspaceView: View {
     }
 }
 
-/// One compact tab: a navigation stack whose list selection drives the push
-/// onto the shared reader. Selection is cleared when the list reappears so
-/// the same note can be re-opened after popping back.
-private struct CompactTab<Column: View>: View {
-    let section: WorkspaceSection
-    let source: ReaderDataSource
-    let favorites: FavoritesFeatureModel?
-    let openVault: () -> Void
-    @ViewBuilder let column: (Binding<VaultPath?>) -> Column
-
-    @State private var selection: VaultPath?
-
-    var body: some View {
-        NavigationStack {
-            column($selection)
-                .navigationDestination(item: $selection) { path in
-                    ReaderView(
-                        path: path,
-                        source: source,
-                        favorites: favorites,
-                        editorSource: nil
-                    )
-                }
-                .onAppear { selection = nil }
-                .toolbar { OpenVaultToolbar(openVault: openVault) }
-        }
-        .tabItem {
-            Label(section.title, systemImage: section.systemImage)
-                .accessibilityIdentifier("ios-tab-\(section.rawValue)")
-        }
-    }
-}
-
-/// 标签 tab: tag tree first, then the matched note list, then the reader —
-/// all pushes inside a single navigation stack. Tag matching reuses the
-/// exact full-identity semantics of the Mac sidebar (REQ-001).
+/// 标签 tab: tag tree first, then a card feed pre-filtered by that exact tag,
+/// then the reader. The pushed feed owns its own `CardFeedFeatureModel`, so
+/// filtering here never leaks into the notes tab (REQ-005 FR-003.4).
 private struct CompactTagTab: View {
     let tagsModel: TagsFeatureModel
     let availabilityModel: LibraryFeatureModel
-    let source: ReaderDataSource
+    let cardFeedSource: CardFeedDataSource
+    let readerSource: ReaderDataSource
     let favorites: FavoritesFeatureModel?
     let openVault: () -> Void
-
-    @State private var selection: VaultPath?
 
     var body: some View {
         NavigationStack {
@@ -240,27 +178,27 @@ private struct CompactTagTab: View {
             )
             .toolbar { OpenVaultToolbar(openVault: openVault) }
             .navigationDestination(for: String.self) { normalizedName in
-                WorkspaceTaggedNotesColumn(
-                    model: tagsModel,
-                    availabilityModel: availabilityModel,
-                    normalizedName: normalizedName,
-                    selection: $selection
+                CardFeedView(
+                    source: cardFeedSource,
+                    readerSource: readerSource,
+                    favorites: favorites,
+                    initialTag: normalizedName,
+                    title: displayName(for: normalizedName),
+                    listIdentifier: "workspace-tag-note-list",
+                    openVault: openVault
                 )
-                .navigationDestination(item: $selection) { path in
-                    ReaderView(
-                        path: path,
-                        source: source,
-                        favorites: favorites,
-                        editorSource: nil
-                    )
-                }
-                .onAppear { selection = nil }
             }
         }
         .tabItem {
             Label("标签", systemImage: "number")
                 .accessibilityIdentifier("ios-tab-tags")
         }
+    }
+
+    private func displayName(for normalizedName: String) -> String {
+        tagsModel.state.visibleTags.first {
+            $0.normalizedName == normalizedName
+        }?.displayName ?? normalizedName
     }
 }
 

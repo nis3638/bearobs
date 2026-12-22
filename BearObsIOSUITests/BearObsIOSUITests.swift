@@ -61,7 +61,8 @@ final class BearObsIOSUITests: XCTestCase {
         )
     }
 
-    /// AC-REQ-004-02：紧凑导航的五个固定入口都存在。
+    /// AC-REQ-005-01：紧凑导航只剩「笔记 / 回顾 / 标签」三个固定入口，
+    /// 原「最近」「收藏」顶级入口被卡片流覆盖。
     func testCompactTabsExposeTheFixedEntries() throws {
         let (application, temporaryRoot) = try makeSeededApplication(
             noteNamed: "TabsSmoke.md", content: "# 标签页冒烟\n\n正文。\n")
@@ -69,12 +70,123 @@ final class BearObsIOSUITests: XCTestCase {
 
         application.launch()
 
-        for title in ["笔记", "最近", "收藏", "搜索", "标签"] {
+        for title in ["笔记", "回顾", "标签"] {
             XCTAssertTrue(
                 application.tabBars.buttons[title].waitForExistence(timeout: 10),
                 "Expected the \(title) tab"
             )
         }
+        XCTAssertFalse(
+            application.tabBars.buttons["最近"].exists,
+            "The compact shell must not expose the recent entry"
+        )
+        XCTAssertFalse(
+            application.tabBars.buttons["收藏"].exists,
+            "The compact shell must not expose the favorites entry"
+        )
+        XCTAssertFalse(
+            application.tabBars.buttons["搜索"].exists,
+            "Search now lives inside the notes card feed"
+        )
+    }
+
+    /// AC-REQ-005-02/04：首次进入回顾先设置规则 → 抽出当日卡片 → 只读阅读
+    /// → 返回后调整规则必须弹出重抽确认；整个流程只写 App 沙箱状态。
+    func testDailyReviewSetupReaderAndRedrawConfirmation() throws {
+        let (application, temporaryRoot) = try makeSeededApplication(
+            noteNamed: "ReviewOne.md",
+            content: "---\ntags: [review]\n---\n# 回顾一\n\n第一段。\n"
+        )
+        defer { cleanUp(application: application, temporaryRoot: temporaryRoot) }
+        try writeNote(
+            named: "ReviewTwo.md",
+            content: "---\ntags: [review]\n---\n# 回顾二\n\n第二段。\n",
+            in: temporaryRoot
+        )
+        try writeNote(
+            named: "ReviewThree.md",
+            content: "# 回顾三\n\n第三段。\n",
+            in: temporaryRoot
+        )
+        let vault = temporaryRoot.appendingPathComponent("Vault", isDirectory: true)
+        let before = try markdownBytes(in: vault)
+
+        application.launch()
+
+        let reviewTab = application.tabBars.buttons["回顾"]
+        XCTAssertTrue(reviewTab.waitForExistence(timeout: 10))
+        reviewTab.tap()
+
+        let setup = application.buttons["review-setup-rule"]
+        XCTAssertTrue(
+            setup.waitForExistence(timeout: 10),
+            "A vault without a saved review rule must ask for rule setup"
+        )
+        setup.tap()
+
+        let done = application.buttons["review-rule-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(done.isEnabled)
+
+        // A tag scope without a chosen tag keeps the finish action disabled.
+        let tagScope = application.buttons["含指定标签"].firstMatch
+        XCTAssertTrue(tagScope.waitForExistence(timeout: 5))
+        tagScope.tap()
+        XCTAssertFalse(
+            application.buttons["review-rule-done"].isEnabled,
+            "The finish action must stay disabled until a tag is chosen"
+        )
+        application.buttons["review-rule-cancel"].tap()
+
+        // The first rule applies directly, with no redraw confirmation.
+        XCTAssertTrue(setup.waitForExistence(timeout: 10))
+        setup.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+
+        let card = noteRow(titled: "回顾一", in: application)
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+
+        XCTAssertTrue(
+            application.descendants(matching: .any)["reader-content"]
+                .waitForExistence(timeout: 10)
+        )
+        XCTAssertEqual(
+            application.descendants(matching: .any)
+                .matching(identifier: "reader-edit-button").count,
+            0,
+            "The review reader must stay read-only"
+        )
+        application.navigationBars.buttons.firstMatch.tap()
+
+        // Adjusting an existing rule must confirm before replacing today's batch.
+        let adjust = application.buttons["review-adjust-rule"]
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10))
+        adjust.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+
+        let confirmation = application.alerts["按新规则重新抽取今日回顾？"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+        confirmation.buttons["取消"].tap()
+        XCTAssertTrue(
+            application.buttons["review-adjust-rule"].waitForExistence(timeout: 10),
+            "Cancelling the confirmation must keep the current batch"
+        )
+
+        // Confirming redraws the batch under the new rule without touching the Vault.
+        adjust.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+        let redraw = application.alerts["按新规则重新抽取今日回顾？"]
+        XCTAssertTrue(redraw.waitForExistence(timeout: 10))
+        redraw.buttons["重新抽取"].tap()
+        XCTAssertTrue(
+            application.buttons["review-adjust-rule"].waitForExistence(timeout: 10)
+        )
+
+        XCTAssertEqual(try markdownBytes(in: vault), before)
     }
 
     /// 已打开 Vault 后仍需提供可见、可点击的切换入口。这个入口必须位于
@@ -141,11 +253,21 @@ final class BearObsIOSUITests: XCTestCase {
 
         XCTAssertTrue(noteRow(titled: "Vault B", in: application).waitForExistence(timeout: 10))
         XCTAssertFalse(noteRow(titled: "Vault A", in: application).exists)
-        application.tabBars.buttons["收藏"].tap()
-        XCTAssertTrue(
-            application.staticTexts["还没有收藏"].waitForExistence(timeout: 10)
+
+        // Opening Vault B's card must show an unfavorited reader: Vault A's
+        // favorite state lives in Vault A's isolated metadata and must not leak.
+        noteRow(titled: "Vault B", in: application).tap()
+        let vaultBFavorite = application.buttons.matching(
+            identifier: "reader-favorite-button"
+        ).firstMatch
+        XCTAssertTrue(vaultBFavorite.waitForExistence(timeout: 10))
+        expectation(
+            for: NSPredicate(format: "label == %@ AND isEnabled == true", "收藏"),
+            evaluatedWith: vaultBFavorite
         )
+        waitForExpectations(timeout: 10)
         XCTAssertFalse(noteRow(titled: "Vault A", in: application).exists)
+        application.navigationBars.buttons.firstMatch.tap()
 
         application.terminate()
         application.launchEnvironment.removeValue(forKey: Self.autoOpenVaultEnvironmentKey)
@@ -298,12 +420,12 @@ final class BearObsIOSUITests: XCTestCase {
         let before = try markdownBytes(in: vault)
 
         application.launch()
-        let searchTab = application.tabBars.buttons["搜索"]
-        XCTAssertTrue(searchTab.waitForExistence(timeout: 10))
-        searchTab.tap()
 
         let search = application.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            search.waitForExistence(timeout: 10),
+            "The card feed must expose the offline search field"
+        )
         search.tap()
         search.typeText("unique-search-token")
 
@@ -327,10 +449,19 @@ final class BearObsIOSUITests: XCTestCase {
 
         application.terminate()
         application.launch()
-        let favoritesTab = application.tabBars.buttons["收藏"]
-        XCTAssertTrue(favoritesTab.waitForExistence(timeout: 10))
-        favoritesTab.tap()
-        XCTAssertTrue(noteRow(titled: "可搜索笔记", in: application).waitForExistence(timeout: 10))
+
+        let relaunchedCard = noteRow(titled: "可搜索笔记", in: application)
+        XCTAssertTrue(relaunchedCard.waitForExistence(timeout: 10))
+        relaunchedCard.tap()
+        let relaunchedFavorite = application.buttons.matching(
+            identifier: "reader-favorite-button"
+        ).firstMatch
+        XCTAssertTrue(relaunchedFavorite.waitForExistence(timeout: 10))
+        expectation(
+            for: NSPredicate(format: "label == %@ AND isEnabled == true", "取消收藏"),
+            evaluatedWith: relaunchedFavorite
+        )
+        waitForExpectations(timeout: 10)
 
         XCTAssertEqual(try markdownBytes(in: vault), before)
     }

@@ -63,6 +63,67 @@ final class IndexTagRepositoryTests: XCTestCase {
         XCTAssertEqual(parentNotes.map(\.path.description), ["parent.md"])
         XCTAssertEqual(childNotes.map(\.path.description), ["child.md"])
     }
+
+    func testMapsTagsByNotePathInStablePerNoteOrder() async throws {
+        let repository = try makeRepository()
+        try await insert(
+            "---\ntags: [Zeta, Alpha, 中文]\n---\nfirst",
+            at: "alpha.md",
+            in: repository
+        )
+        try await insert(
+            "---\ntags: [Alpha, project/mobile]\n---\nsecond",
+            at: "beta.md",
+            in: repository
+        )
+        try await insert("no tags here", at: "untagged.md", in: repository)
+
+        let firstRead = try await repository.libraryTagsByNotePath()
+        let secondRead = try await repository.libraryTagsByNotePath()
+
+        let alphaPath = try VaultPath(decodedRelativePath: "alpha.md")
+        let betaPath = try VaultPath(decodedRelativePath: "beta.md")
+        let untaggedPath = try VaultPath(decodedRelativePath: "untagged.md")
+
+        XCTAssertEqual(firstRead[alphaPath]?.map(\.displayName), ["Alpha", "Zeta", "中文"])
+        XCTAssertEqual(firstRead[alphaPath]?.map(\.normalizedName), ["alpha", "zeta", "中文"])
+        XCTAssertEqual(
+            firstRead[betaPath]?.map(\.normalizedName),
+            ["alpha", "project/mobile"]
+        )
+        XCTAssertNil(firstRead[untaggedPath])
+        XCTAssertEqual(firstRead, secondRead)
+    }
+
+    func testMapsPerNoteTagCountsWithoutDuplicatingNotes() async throws {
+        let repository = try makeRepository()
+        try await insert("---\ntags: [Swift]\n---\nfirst", at: "a.md", in: repository)
+        try await insert("---\ntags: [swift, notes]\n---\nsecond", at: "b.md", in: repository)
+
+        let mapping = try await repository.libraryTagsByNotePath()
+        let aPath = try VaultPath(decodedRelativePath: "a.md")
+        let bPath = try VaultPath(decodedRelativePath: "b.md")
+
+        XCTAssertEqual(mapping[aPath]?.map(\.noteCount), [2])
+        XCTAssertEqual(mapping[bPath]?.map(\.noteCount), [2, 1])
+    }
+
+    func testKeepsNestedTagIdentitiesSeparatePerNote() async throws {
+        let repository = try makeRepository()
+        try await insert("---\ntags: [project]\n---\nparent", at: "parent.md", in: repository)
+        try await insert(
+            "---\ntags: [project/mobile]\n---\nchild",
+            at: "child.md",
+            in: repository
+        )
+
+        let mapping = try await repository.libraryTagsByNotePath()
+        let parentPath = try VaultPath(decodedRelativePath: "parent.md")
+        let childPath = try VaultPath(decodedRelativePath: "child.md")
+
+        XCTAssertEqual(mapping[parentPath]?.map(\.normalizedName), ["project"])
+        XCTAssertEqual(mapping[childPath]?.map(\.normalizedName), ["project/mobile"])
+    }
 }
 
 extension IndexTagRepositoryTests {
